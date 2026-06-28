@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover,minimal-ui">
+
+<!-- PWA: iOS -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="提词器">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="mask-icon" href="icon.svg" color="#0288D1">
+
+<!-- PWA: Android -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<meta name="application-name" content="悬浮提词器">
+<link rel="manifest" href="manifest.json">
+
+<!-- PWA: general -->
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<meta name="description" content="智能语音追踪提词器 · 拍摄短视频必备">
+
+<title>悬浮提词器</title>
+
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  :root{
+    --bg:rgba(0,0,0,0.60);
+    --text:#ffffff;
+    --accent:#4fc3f7;
+    --accent-dim:rgba(79,195,247,0.18);
+    --accent-glow:0 0 30px rgba(79,195,247,0.15);
+    --control-bg:rgba(255,255,255,0.08);
+    --radius:14px;
+    --shadow:0 8px 40px rgba(0,0,0,0.5);
+  }
+
+  html,body{
+    height:100%;overflow:hidden;font-family:-apple-system,'PingFang SC','Helvetica Neue',sans-serif;
+    background:#000;color:var(--text);user-select:none;-webkit-user-select:none;
+    /* PWA standalone: 禁止 overscroll */overscroll-behavior:none;
+  }
+  body{display:flex;flex-direction:column;background:transparent}
+
+  /* ── 主容器 ── */
+  .app{
+    flex:1;display:flex;flex-direction:column;position:relative;
+    background:var(--bg);
+    -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+    transition:background 0.3s;
+  }
+
+  /* 边缘渐变遮罩 — 让文字在顶部/底部自然淡出 */
+  .app::before,.app::after{
+    content:'';position:absolute;left:0;right:0;z-index:2;pointer-events:none;
+  }
+  .app::before{
+    top:0;height:72px;
+    background:linear-gradient(to bottom,rgba(0,0,0,0.55),transparent);
+  }
+  .app::after{
+    bottom:0;height:96px;
+    background:linear-gradient(to top,rgba(0,0,0,0.55),transparent);
+  }
+
+  /* ── 提词正文 ── */
+  .script-area{
+    flex:1;overflow:hidden;position:relative;padding:0 18px;touch-action:pan-y;
+  }
+  .script-scroll{
+    position:absolute;top:0;left:18px;right:18px;
+    will-change:transform;
+    transition:transform 0.15s cubic-bezier(0.25,0.46,0.45,0.94);
+    padding:38vh 0 60vh;
+  }
+  .script-text{
+    font-size:clamp(22px,5.6vw,44px);
+    line-height:1.75;letter-spacing:0.02em;text-align:justify;
+    white-space:pre-wrap;word-break:break-word;
+    color:rgba(255,255,255,0.25);
+  }
+  .script-text .spoken{color:rgba(255,255,255,0.65);transition:color 0.35s}
+  .script-text .current{
+    color:#ffffff;background:var(--accent-dim);
+    border-radius:6px;padding:2px 0;box-shadow:var(--accent-glow);
+    position:relative;z-index:1;
+  }
+  .script-text .said{color:var(--accent);opacity:0.85}
+  /* 当前句高亮段落后方光晕 */
+  .script-text .current::after{
+    content:'';position:absolute;left:0;right:0;bottom:-2px;height:2px;
+    background:var(--accent);opacity:0.5;border-radius:1px;
+  }
+
+  /* ── 占位提示 ── */
+  .placeholder{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-60%);
+    text-align:center;width:85%;pointer-events:none;z-index:1;
+    transition:opacity 0.4s;
+  }
+  .placeholder .icon{font-size:52px;margin-bottom:14px;opacity:0.4}
+  .placeholder h2{font-size:19px;font-weight:500;opacity:0.5;margin-bottom:8px}
+  .placeholder p{font-size:13px;opacity:0.3;line-height:1.6}
+  .placeholder .tips{margin-top:18px;font-size:12px;opacity:0.2}
+  .placeholder.hidden{opacity:0;pointer-events:none}
+
+  /* ── 底部控制栏 ── */
+  .toolbar{
+    position:relative;z-index:10;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:10px 14px calc(10px + env(safe-area-inset-bottom,0));
+    background:rgba(0,0,0,0.55);
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+    border-top:1px solid rgba(255,255,255,0.05);
+  }
+  .toolbar button,.toolbar label{
+    cursor:pointer;background:var(--control-bg);border:none;
+    color:#fff;width:46px;height:46px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    font-size:21px;transition:all 0.2s ease;
+    position:relative;-webkit-touch-callout:none;
+  }
+  .toolbar button:active{transform:scale(0.88);background:rgba(255,255,255,0.15)}
+  .toolbar button.active{background:var(--accent-dim);color:var(--accent)}
+  .toolbar button.recording{color:#ff5252}
+  .toolbar button.recording .pulse-dot{
+    width:10px;height:10px;border-radius:50%;background:#ff5252;
+    animation:pulse 1s ease-in-out infinite;
+  }
+  .toolbar .spacer{flex:1}
+  .toolbar .btn-label{font-size:10px;position:absolute;bottom:-14px;color:rgba(255,255,255,0.3);white-space:nowrap;display:none}
+
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.4;transform:scale(1.25)}}
+
+  /* ── 速度拨盘 ── */
+  .speed-group{
+    display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.4);
+  }
+  .speed-group input[type=range]{
+    -webkit-appearance:none;width:72px;height:3px;border-radius:2px;
+    background:rgba(255,255,255,0.12);outline:none;
+  }
+  .speed-group input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+    background:var(--accent);border:2px solid rgba(0,0,0,0.3);
+    box-shadow:0 2px 8px rgba(0,0,0,0.4);
+  }
+  .speed-group .val{
+    min-width:30px;text-align:center;
+    font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.6);
+    font-size:13px;
+  }
+
+  /* ── 浮动编辑按钮 ── */
+  .fab{
+    position:absolute;z-index:10;right:16px;bottom:76px;
+    width:52px;height:52px;border-radius:50%;
+    background:var(--accent);color:#000;border:none;font-size:24px;
+    box-shadow:0 4px 20px rgba(79,195,247,0.4);
+    cursor:pointer;transition:all 0.25s cubic-bezier(0.34,1.56,0.64,1);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .fab:active{transform:scale(0.85)}
+  .fab.hidden{display:none}
+
+  /* ── 安装横幅 ── */
+  .install-banner{
+    position:absolute;bottom:76px;left:16px;right:16px;z-index:15;
+    display:none;align-items:center;gap:12px;
+    background:rgba(30,30,35,0.95);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+    border-radius:16px;padding:14px 16px;
+    box-shadow:0 8px 32px rgba(0,0,0,0.5);
+    border:1px solid rgba(255,255,255,0.06);
+    animation:slideUp 0.35s cubic-bezier(0.34,1.56,0.64,1);
+  }
+  .install-banner.show{display:flex}
+  .install-banner .icon-holder{
+    width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#4FC3F7,#0288D1);
+    display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;
+  }
+  .install-banner .info{flex:1;min-width:0}
+  .install-banner .info .title{font-size:14px;font-weight:600}
+  .install-banner .info .sub{font-size:11px;color:rgba(255,255,255,0.4);margin-top:2px}
+  .install-banner .btn-install{
+    background:var(--accent);color:#000;border:none;border-radius:20px;
+    padding:8px 18px;font-size:14px;font-weight:600;cursor:pointer;
+    white-space:nowrap;flex-shrink:0;
+  }
+  .install-banner .btn-install:active{opacity:0.7}
+  .install-banner .btn-close{
+    width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,0.06);border:none;
+    color:rgba(255,255,255,0.3);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  }
+
+  /* ── 编辑模态窗 ── */
+  .modal-overlay{
+    position:fixed;top:0;left:0;right:0;bottom:0;
+    background:rgba(0,0,0,0.65);
+    -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+    z-index:100;display:none;align-items:flex-end;justify-content:center;
+  }
+  .modal-overlay.show{display:flex}
+  .modal{
+    background:#1c1c20;width:100%;max-height:78vh;
+    border-radius:22px 22px 0 0;
+    padding:18px 20px calc(16px + env(safe-area-inset-bottom,0));
+    overflow:hidden;display:flex;flex-direction:column;
+    animation:slideUp 0.35s cubic-bezier(0.34,1.56,0.64,1);
+  }
+  .modal-handle{
+    width:40px;height:4px;border-radius:2px;
+    background:rgba(255,255,255,0.12);margin:0 auto 14px;flex-shrink:0;
+  }
+  .modal h3{font-size:17px;font-weight:600;margin-bottom:10px;letter-spacing:0.3px;flex-shrink:0}
+  .modal textarea{
+    flex:1;min-height:150px;max-height:50vh;
+    background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);
+    border-radius:14px;padding:14px 16px;color:#fff;font-size:16px;
+    line-height:1.7;resize:none;outline:none;font-family:inherit;
+    transition:border 0.2s;
+  }
+  .modal textarea:focus{border-color:var(--accent)}
+  .modal .actions{display:flex;gap:10px;margin-top:14px;flex-shrink:0}
+  .modal .actions button{
+    flex:1;padding:14px;border-radius:14px;border:none;
+    font-size:16px;font-weight:500;cursor:pointer;transition:all 0.2s;
+  }
+  .modal .actions .btn-cancel{background:rgba(255,255,255,0.06);color:rgba(255,255,255,0.5)}
+  .modal .actions .btn-save{background:var(--accent);color:#000;font-weight:600}
+  .modal .actions .btn-cancel:active{background:rgba(255,255,255,0.10)}
+  .modal .actions .btn-save:active{opacity:0.8}
+
+  @keyframes slideUp{from{transform:translateY(30px);opacity:0}to{transform:translateY(0);opacity:1}}
+
+  /* ── 设置面板 ── */
+  .settings-panel{
+    position:absolute;top:0;left:0;right:0;bottom:0;z-index:20;
+    background:rgba(0,0,0,0.60);
+    -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+    display:none;flex-direction:column;
+    padding:env(safe-area-inset-top,20px) 24px 80px;
+    animation:fadeIn 0.2s ease;
+  }
+  .settings-panel.show{display:flex}
+  .settings-panel h3{font-size:18px;font-weight:600;margin:16px 0 20px;text-align:center}
+  .setting-row{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:15px 0;border-bottom:1px solid rgba(255,255,255,0.04);
+  }
+  .setting-row label{font-size:15px;color:rgba(255,255,255,0.75)}
+  .setting-row .value{
+    font-size:14px;color:rgba(255,255,255,0.4);
+    min-width:42px;text-align:right;font-variant-numeric:tabular-nums;
+  }
+  .setting-row input[type=range]{
+    -webkit-appearance:none;width:120px;height:3px;border-radius:2px;
+    background:rgba(255,255,255,0.12);outline:none;
+  }
+  .setting-row input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+    background:var(--accent);border:none;
+  }
+  .setting-row input[type=checkbox]{
+    width:20px;height:20px;accent-color:var(--accent);
+    border-radius:4px;
+  }
+  .settings-close{
+    position:absolute;top:max(env(safe-area-inset-top,0px),16px);right:16px;
+    width:36px;height:36px;border-radius:50%;background:var(--control-bg);
+    border:none;color:#fff;font-size:18px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+  }
+
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+  /* ── 镜像 ── */
+  .mirror{transform:scaleX(-1)}
+  .mirror .script-text{direction:rtl;text-align:left}
+
+  /* ── PWA standalone 微调 ── */
+  @media all and (display-mode:standalone){
+    .toolbar{padding-top:14px}
+    .app::before{height:20px;background:linear-gradient(to bottom,rgba(0,0,0,0.8),transparent)}
+  }
+
+  /* ── 小屏适配 ── */
+  @media(max-width:400px){
+    .script-text{font-size:20px;line-height:1.65}
+    .speed-group input[type=range]{width:56px}
+  }
+
+  /* ── 大屏/平板 ── */
+  @media(min-width:768px){
+    .script-text{font-size:38px;max-width:700px;margin:0 auto}
+    .script-scroll{left:auto;right:auto;width:700px}
+    .toolbar{padding:14px 24px}
+  }
+</style>
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ─── 占位提示 ─── -->
+  <div class="placeholder" id="placeholder">
+    <div class="icon">📋</div>
+    <h2>点击 + 粘贴文稿</h2>
+    <p>说到的内容自动追踪高亮<br>支持中英文混排</p>
+    <div class="tips">💡 贴入文稿后点击 ▶ 开始录音</div>
+  </div>
+
+  <!-- ─── 提词区域 ─── -->
+  <div class="script-area" id="scriptArea">
+    <div class="script-scroll" id="scriptScroll">
+      <div class="script-text" id="scriptText"></div>
+    </div>
+  </div>
+
+  <!-- ─── 浮动编辑按钮 ─── -->
+  <button class="fab" id="fabEdit" aria-label="编辑文稿">✎</button>
+
+  <!-- ─── 安装横幅 ─── -->
+  <div class="install-banner" id="installBanner">
+    <div class="icon-holder">📺</div>
+    <div class="info">
+      <div class="title">安装「悬浮提词器」</div>
+      <div class="sub">添加到桌面，像原生App一样使用</div>
+    </div>
+    <button class="btn-install" id="btnInstall">安装</button>
+    <button class="btn-close" id="installDismiss">✕</button>
+  </div>
+
+  <!-- ─── 设置面板 ─── -->
+  <div class="settings-panel" id="settingsPanel">
+    <button class="settings-close" id="settingsClose">✕</button>
+    <h3>⚙️ 设置</h3>
+    <div class="setting-row">
+      <label>🔤 字体大小</label>
+      <input type="range" id="fontSizeRange" min="14" max="48" value="28">
+      <span class="value" id="fontSizeVal">28</span>
+    </div>
+    <div class="setting-row">
+      <label>🔲 背景透明度</label>
+      <input type="range" id="opacityRange" min="10" max="90" value="60">
+      <span class="value" id="opacityVal">60%</span>
+    </div>
+    <div class="setting-row">
+      <label>📜 滚动灵敏度</label>
+      <input type="range" id="scrollSpeedRange" min="1" max="10" value="5">
+      <span class="value" id="scrollSpeedVal">5</span>
+    </div>
+    <div class="setting-row">
+      <label>🔄 镜像模式（自拍用）</label>
+      <input type="checkbox" id="mirrorToggle">
+    </div>
+    <div class="setting-row">
+      <label>🎤 语音识别</label>
+      <input type="checkbox" id="voiceToggle" checked>
+    </div>
+    <div class="setting-row" style="border:none">
+      <label>🌙 保持屏幕常亮</label>
+      <input type="checkbox" id="wakeLockToggle" checked>
+    </div>
+    <div style="margin-top:auto;padding-top:16px;text-align:center;font-size:12px;color:rgba(255,255,255,0.15)">
+      悬浮提词器 v2.0 · PWA · offline ready
+    </div>
+  </div>
+
+  <!-- ─── 底部工具栏 ─── -->
+  <div class="toolbar">
+    <button id="btnPlay" aria-label="录制" title="开始/停止">▶</button>
+    <button id="btnReset" aria-label="重置" title="重置位置">⟳</button>
+    <div class="spacer"></div>
+    <div class="speed-group">
+      <span style="opacity:0.3;font-size:14px">◀</span>
+      <input type="range" id="speedRange" min="1" max="20" value="8">
+      <span style="opacity:0.3;font-size:14px">▶</span>
+      <span class="val" id="speedVal">0.8×</span>
+    </div>
+    <div class="spacer"></div>
+    <button id="btnSettings" aria-label="设置" title="设置">⚙</button>
+  </div>
+</div>
+
+<!-- ─── 编辑文稿模态窗 ─── -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <h3>📝 编辑文稿</h3>
+    <textarea id="scriptInput" placeholder="在此粘贴你的文稿或演讲提纲&#10;&#10;· 每行一段，便于语音追踪&#10;· 支持中英文混排&#10;· 文稿会自动保存在本地"></textarea>
+    <div class="actions">
+      <button class="btn-cancel" id="modalCancel">取消</button>
+      <button class="btn-save" id="modalSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  // ══════════════════════════════════════════
+  //  DOM refs
+  // ══════════════════════════════════════════
+  const $ = id => document.getElementById(id);
+  const scriptText   = $('scriptText');
+  const scriptScroll = $('scriptScroll');
+  const scriptArea   = $('scriptArea');
+  const placeholder  = $('placeholder');
+  const fabEdit      = $('fabEdit');
+  const modalOverlay = $('modalOverlay');
+  const scriptInput  = $('scriptInput');
+  const modalCancel  = $('modalCancel');
+  const modalSave    = $('modalSave');
+  const btnPlay      = $('btnPlay');
+  const btnReset     = $('btnReset');
+  const btnSettings  = $('btnSettings');
+  const settingsPanel= $('settingsPanel');
+  const settingsClose= $('settingsClose');
+  const speedRange   = $('speedRange');
+  const speedVal     = $('speedVal');
+  const fontSizeRange= $('fontSizeRange');
+  const fontSizeVal  = $('fontSizeVal');
+  const opacityRange = $('opacityRange');
+  const opacityVal   = $('opacityVal');
+  const scrollSpeedR = $('scrollSpeedRange');
+  const scrollSpeedV = $('scrollSpeedVal');
+  const mirrorToggle = $('mirrorToggle');
+  const voiceToggle  = $('voiceToggle');
+  const wakeLockToggle= $('wakeLockToggle');
+  const installBanner= $('installBanner');
+  const btnInstall   = $('btnInstall');
+  const installDismiss=$('installDismiss');
+
+  // ══════════════════════════════════════════
+  //  State
+  // ══════════════════════════════════════════
+  let script = '';
+  let words = [];
+  let currentWordIdx = -1;
+  let isRecording = false;
+  let recognition = null;
+  let speechBuffer = '';
+  let wakeLock = null;
+  let deferredInstall = null;
+
+  const STORAGE_KEY = 'teleprompter_script_v2';
+
+  // ══════════════════════════════════════════
+  //  Speech Recognition
+  // ══════════════════════════════════════════
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  function initRecognition() {
+    if (!SR) return false;
+    try {
+      recognition = new SR();
+      recognition.lang = 'zh-CN';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 2;
+      recognition.onresult = onSpeechResult;
+      recognition.onerror = onSpeechError;
+      recognition.onend = onSpeechEnd;
+      return true;
+    } catch(e) { return false; }
+  }
+
+  function onSpeechResult(e) {
+    let interim = '', final = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) final += r[0].transcript;
+      else interim += r[0].transcript;
+    }
+    if (final) speechBuffer += final;
+    const active = interim || final;
+    if (active && voiceToggle.checked) {
+      const full = (speechBuffer + ' ' + active).trim();
+      matchAndScroll(full);
+    }
+  }
+
+  function onSpeechError(e) {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    // 静默回连
+    if (isRecording && recognition) {
+      try { setTimeout(() => { try { if (isRecording) recognition.start(); } catch(_) {} }, 300); } catch(_) {}
+    }
+  }
+
+  function onSpeechEnd() {
+    if (isRecording && recognition) {
+      try { recognition.start(); } catch(_) {}
+    }
+  }
+
+  // ══════════════════════════════════════════
+  //  Matching & Scrolling
+  // ══════════════════════════════════════════
+  function normalize(s) {
+    // 仅保留中英文和数字，去空格 -> 用于匹配
+    let r = '';
+    for (const ch of s) {
+      const c = ch.charCodeAt(0);
+      if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) ||
+          (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x2F800 && c <= 0x2FA1F) ||
+          (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+          (ch >= '0' && ch <= '9')) {
+        r += ch;
+      }
+    }
+    return r.toLowerCase();
+  }
+
+  function matchAndScroll(speechText) {
+    if (!words.length || !speechText) return;
+    const norm = normalize(speechText);
+    if (!norm) return;
+
+    // 构建词的归一化映射：每个词对应的原文索引
+    const normWords = words.map(w => normalize(w.text));
+    // 从当前位置往后匹配（最多往后看 50 个词，防止长文稿卡顿）
+    const searchEnd = Math.min(words.length, currentWordIdx + 60);
+    const searchStart = Math.max(0, currentWordIdx - 3);
+
+    let bestIdx = -1;
+    let bestScore = 0;
+
+    // 简单滑动匹配: 对每个起始位置，计算匹配的字符数
+    for (let start = searchStart; start < searchEnd; start++) {
+      let speechPos = 0;
+      let matchScore = 0;
+      for (let wi = start; wi < words.length && speechPos < norm.length; wi++) {
+        const nw = normWords[wi];
+        if (!nw) continue;
+        let wordMatch = 0;
+        for (let ci = 0; ci < nw.length && speechPos < norm.length; ci++) {
+          if (nw[ci] === norm[speechPos]) {
+            wordMatch++;
+            speechPos++;
+          } else {
+            // 尝试跳过 speech 的不匹配字符（容错）
+            let skip = 0;
+            while (speechPos + skip < norm.length && norm[speechPos + skip] !== nw[ci]) skip++;
+            if (speechPos + skip < norm.length) {
+              speechPos += skip + 1;
+              wordMatch++;
+            } else break;
+          }
+        }
+        matchScore += wordMatch;
+        // 如果这个词完全匹配上了，加分
+        if (wordMatch >= nw.length * 0.7) matchScore += 2;
+      }
+      if (matchScore > bestScore) {
+        bestScore = matchScore;
+        bestIdx = start;
+      }
+      // 快速剪枝: 如果匹配度很高，提前结束
+      if (bestScore > norm.length * 0.8) break;
+    }
+
+    if (bestIdx >= 0 && bestIdx !== currentWordIdx) {
+      currentWordIdx = bestIdx;
+      renderHighlight();
+      smoothScrollToWord(bestIdx);
+    }
+  }
+
+  // ─── 渲染高亮 ───
+  function renderHighlight() {
+    if (!words.length) { scriptText.innerHTML = ''; return; }
+
+    const parts = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      let cls = '';
+      if (i < currentWordIdx) cls = 'said';
+      else if (i === currentWordIdx) cls = 'current';
+      else if (i < currentWordIdx + 15) cls = 'spoken';
+      const text = w.text.replace(/ /g,' ');
+      parts.push(`<span class="${cls}">${text}</span>`);
+    }
+    scriptText.innerHTML = parts.join('');
+  }
+
+  // ─── 平滑滚动 ───
+  let scrollRAF = null;
+  let lastScrollTime = 0;
+
+  function smoothScrollToWord(idx) {
+    if (!words.length || idx < 0) return;
+    const now = Date.now();
+    if (now - lastScrollTime < 60) return;
+    lastScrollTime = now;
+
+    // 按字符位置比例计算滚动位置
+    let totalLen = 0;
+    for (const w of words) totalLen += w.text.length;
+    let accum = 0;
+    for (let i = 0; i < idx && i < words.length; i++) accum += words[i].text.length;
+    const ratio = totalLen ? accum / totalLen : 0;
+
+    const areaH = scriptArea.clientHeight || 400;
+    const scrollH = scriptScroll.scrollHeight || areaH * 2;
+    const maxScroll = Math.max(1, scrollH - areaH);
+
+    // target: 让当前词出现在屏幕 30% 的位置
+    const target = ratio * maxScroll * 0.80 + maxScroll * 0.08;
+    const finalTarget = Math.max(0, Math.min(target, maxScroll));
+
+    if (scrollRAF) cancelAnimationFrame(scrollRAF);
+    scrollRAF = requestAnimationFrame(() => {
+      scriptScroll.style.transform = `translateY(-${finalTarget}px)`;
+      scrollRAF = null;
+    });
+  }
+
+  // ─── 分词 ───
+  function tokenize(text) {
+    if (!text) return [];
+    const tokens = [];
+    const re = /([一-鿿㐀-䶿豈-﫿])|([\w']+(?:[-\/][\w']+)*)|(\s+)|(\n+)|([^\s\w一-鿿])/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      tokens.push({ text: m[0] });
+    }
+    return tokens.length ? tokens : [{text}];
+  }
+
+  // ══════════════════════════════════════════
+  //  Script Loading
+  // ══════════════════════════════════════════
+  function loadScript(text) {
+    script = text;
+    words = tokenize(text);
+    currentWordIdx = -1;
+    speechBuffer = '';
+
+    if (!text.trim()) {
+      placeholder.classList.remove('hidden');
+      scriptText.innerHTML = '';
+      scriptScroll.style.transform = 'translateY(0)';
+      fabEdit.classList.remove('hidden');
+      return;
+    }
+    placeholder.classList.add('hidden');
+    renderHighlight();
+    scriptScroll.style.transform = 'translateY(0)';
+    fabEdit.classList.remove('hidden');
+
+    try { localStorage.setItem(STORAGE_KEY, text); } catch(_) {}
+  }
+
+  // ══════════════════════════════════════════
+  //  Recording Control
+  // ══════════════════════════════════════════
+  function startRecording() {
+    if (!SR) {
+      alert('当前浏览器不支持语音识别。\n请使用 Chrome Android（推荐）或 Safari iOS 16.4+');
+      return;
+    }
+    if (!script.trim()) { alert('请先粘贴文稿'); return; }
+    if (!recognition && !initRecognition()) { alert('语音识别初始化失败'); return; }
+
+    isRecording = true;
+    btnPlay.innerHTML = '<span class="pulse-dot"></span>';
+    btnPlay.classList.add('recording');
+    speechBuffer = '';
+    currentWordIdx = -1;
+    renderHighlight();
+
+    try { recognition.start(); } catch(_) {}
+    requestWakeLock();
+  }
+
+  function stopRecording() {
+    isRecording = false;
+    btnPlay.innerHTML = '▶';
+    btnPlay.classList.remove('recording');
+    if (recognition) { try { recognition.stop(); } catch(_) {} }
+    releaseWakeLock();
+  }
+
+  function toggleRecording() {
+    if (isRecording) stopRecording();
+    else startRecording();
+  }
+
+  // ══════════════════════════════════════════
+  //  Screen Wake Lock
+  // ══════════════════════════════════════════
+  async function requestWakeLock() {
+    if (!wakeLockToggle.checked) return;
+    try {
+      if (navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch(_) {}
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      try { wakeLock.release(); } catch(_) {}
+      wakeLock = null;
+    }
+  }
+
+  // ══════════════════════════════════════════
+  //  PWA Install Prompt
+  // ══════════════════════════════════════════
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstall = e;
+    // 检查是否已安装（display-mode 检测）
+    if (window.matchMedia('(display-mode: standalone)').matches) return;
+    installBanner.classList.add('show');
+  });
+
+  btnInstall.addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    const result = await deferredInstall.userChoice;
+    if (result.outcome === 'accepted') installBanner.classList.remove('show');
+    deferredInstall = null;
+  });
+
+  installDismiss.addEventListener('click', () => {
+    installBanner.classList.remove('show');
+  });
+
+  // 已安装则不显示
+  if (window.matchMedia('(display-mode: standalone)').matches) {
+    installBanner.style.display = 'none';
+  }
+
+  // Service Worker 注册
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  // ══════════════════════════════════════════
+  //  Modal
+  // ══════════════════════════════════════════
+  function openModal() {
+    scriptInput.value = script;
+    modalOverlay.classList.add('show');
+    setTimeout(() => scriptInput.focus(), 350);
+  }
+  function closeModal() { modalOverlay.classList.remove('show'); }
+  function saveModal() {
+    loadScript(scriptInput.value);
+    closeModal();
+    if (isRecording) { speechBuffer = ''; currentWordIdx = -1; }
+  }
+
+  // ══════════════════════════════════════════
+  //  Settings
+  // ══════════════════════════════════════════
+  function openSettings() { settingsPanel.classList.add('show'); }
+  function closeSettings() { settingsPanel.classList.remove('show'); }
+
+  function updateSpeed() {
+    const v = parseInt(speedRange.value);
+    speedVal.textContent = (v / 10).toFixed(1) + '×';
+  }
+  function updateFontSize() {
+    const v = parseInt(fontSizeRange.value);
+    fontSizeVal.textContent = v;
+    scriptText.style.fontSize = v + 'px';
+  }
+  function updateOpacity() {
+    const v = parseInt(opacityRange.value);
+    opacityVal.textContent = v + '%';
+    document.querySelector('.app').style.background = `rgba(0,0,0,${v/100})`;
+  }
+  function updateMirror() {
+    $('app').classList.toggle('mirror', mirrorToggle.checked);
+  }
+
+  // ══════════════════════════════════════════
+  //  Touch Scroll (fallback)
+  // ══════════════════════════════════════════
+  (function initTouchScroll() {
+    const area = scriptArea;
+    let touching = false, startY = 0, startScrollY = 0;
+
+    area.addEventListener('touchstart', e => {
+      if (e.target.closest('.toolbar') || e.target.closest('.fab')) return;
+      touching = true;
+      startY = e.touches[0].clientY;
+      const tr = scriptScroll.style.transform;
+      const m = tr.match(/translateY\(-?([\d.]+)px\)/);
+      startScrollY = m ? parseFloat(m[1]) : 0;
+    }, {passive: true});
+
+    area.addEventListener('touchmove', e => {
+      if (!touching) return;
+      const dy = startY - e.touches[0].clientY;
+      const areaH = scriptArea.clientHeight;
+      const scrollH = scriptScroll.scrollHeight || areaH * 2;
+      const maxScroll = Math.max(0, scrollH - areaH);
+      let newY = Math.max(0, Math.min(startScrollY + dy, maxScroll));
+      scriptScroll.style.transform = `translateY(-${newY}px)`;
+
+      const ratio = maxScroll ? newY / maxScroll : 0;
+      const targetIdx = Math.round(ratio * (words.length - 1));
+      if (targetIdx >= 0 && targetIdx < words.length && targetIdx !== currentWordIdx) {
+        currentWordIdx = targetIdx;
+        renderHighlight();
+      }
+    }, {passive: true});
+
+    area.addEventListener('touchend', () => { touching = false; }, {passive: true});
+  })();
+
+  // ══════════════════════════════════════════
+  //  Window resize
+  // ══════════════════════════════════════════
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (currentWordIdx >= 0) smoothScrollToWord(currentWordIdx);
+    }, 250);
+  });
+
+  // ══════════════════════════════════════════
+  //  Init
+  // ══════════════════════════════════════════
+  function init() {
+    // 恢复文稿
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) || '';
+      loadScript(saved);
+    } catch(_) { loadScript(''); }
+
+    initRecognition();
+
+    // Buttons
+    btnPlay.addEventListener('click', toggleRecording);
+    btnReset.addEventListener('click', () => {
+      currentWordIdx = -1; speechBuffer = '';
+      scriptScroll.style.transform = 'translateY(0)'; renderHighlight();
+    });
+    fabEdit.addEventListener('click', openModal);
+    modalCancel.addEventListener('click', closeModal);
+    modalSave.addEventListener('click', saveModal);
+    modalOverlay.addEventListener('click', e => { if (e.target === modalOverlay) closeModal(); });
+    btnSettings.addEventListener('click', openSettings);
+    settingsClose.addEventListener('click', closeSettings);
+
+    // Sliders
+    speedRange.addEventListener('input', updateSpeed); updateSpeed();
+    fontSizeRange.addEventListener('input', updateFontSize); updateFontSize();
+    opacityRange.addEventListener('input', updateOpacity); updateOpacity();
+    scrollSpeedR.addEventListener('input', () => { scrollSpeedV.textContent = scrollSpeedR.value; });
+    mirrorToggle.addEventListener('change', updateMirror);
+
+    // Keyboard
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (modalOverlay.classList.contains('show')) closeModal();
+        if (settingsPanel.classList.contains('show')) closeSettings();
+      }
+    });
+
+    // PWA display-mode change
+    window.matchMedia('(display-mode: standalone)').addEventListener('change', e => {
+      if (e.matches) installBanner.classList.remove('show');
+    });
+
+    // 重新获得焦点时重连语音
+    document.addEventListener('visibilitychange', () => {
+      if (document.visible && isRecording && recognition) {
+        try { recognition.start(); } catch(_) {}
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>
