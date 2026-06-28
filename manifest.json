@@ -2,7 +2,7 @@
   "name": "悬浮提词器",
   "short_name": "提词器",
   "description": "智能语音追踪提词器 · 拍摄短视频必备",
-  "start_url": "/teleprompter-pwa/index.html",
+  "start_url": "/teleprompter/index.html",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#000000",

@@ -1,8 +1,8 @@
 const CACHE = 'teleprompter-v2';
 const ASSETS = [
-  '/teleprompter-pwa/index.html',
-  '/teleprompter-pwa/manifest.json',
-  '/teleprompter-pwa/icon.svg'
+  '/teleprompter/index.html',
+  '/teleprompter/manifest.json',
+  '/teleprompter/icon.svg'
 ];
 
 self.addEventListener('install', e => {
